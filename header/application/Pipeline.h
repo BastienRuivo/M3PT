@@ -1,23 +1,24 @@
 #pragma once
 
-#include "Material.h"
 #include "application/UserInterface.h"
 #include "application/Window.h"
-#include "modules/CullingModule.h"
-#include "modules/DrawModule.h"
-#include "modules/HiZGenerateModule.h"
-#include "modules/SkyboxModule.h"
-#include "allocation/Registry.h"
-#include "rendering/Camera.h"
 #include "allocation/BindingManager.h"
+#include "modules/FullscreenDrawDebug.h"
+#include "modules/Module.h"
+#include "rendering/Camera.h"
+#include "rendering/GraphicsBuffer.h"
 #include "rendering/GraphicsImage.h"
 #include "rendering/Shaders/ShaderLibrary.h"
 #include "rendering/SwapChain.h"
+#include <memory>
+#include <vector>
 #include <vulkan/vulkan.hpp>
 
-class MeshRegistry;
-class MaterialRegistry;
-
+// Empty path tracing frame:
+//   1. clear the accumulation image (RGBA32F storage image, stays in VK_IMAGE_LAYOUT_GENERAL)
+//   2. <- the path tracing compute pass will go here
+//   3. blit the accumulation image to the swapchain image
+//   4. ImGui
 class Pipeline
 {
     public:
@@ -34,95 +35,31 @@ class Pipeline
     void Execute(const CommandBuffer& cmdBuffer, const SwapChain& swapChain, const UserInterface& ui, uint32_t imageIndex);
     void OnMouseMove(float dx, float dy);
 
+    // Restart progressive accumulation (camera moved, resize, scene changed...)
+    inline void ResetAccumulation() { _accumulatedCount = 0; }
+
     protected:
-    void InitModules(const SwapChain& swapChain, vk::CommandPool pool, vk::Queue queue);
-
-    static void MakeCubeBenchmarkScene(MeshRegistry& meshRegistry, MaterialRegistry& materialRegistry,
-        uint32_t instanceCount = 250000,
-        uint32_t randomMaterialCount = 100,
-        float axisLength = 10.0f,
-        float axisThickness = 0.00625f,
-        float scatterRadius = 80.0f,
-        float scatterScaleFactor = 25.0f);
-
-    // Registers 3 thin, colored box instances of `meshIndex` (one per axis) meeting at `origin`,
-    // sharing `baseMaterial` as a template (only BaseColor is overridden per axis).
-    static void MakeAxisGizmo(MeshRegistry& meshRegistry, MaterialRegistry& materialRegistry,
-        uint32_t meshIndex, const glm::vec3& aabbMin, const glm::vec3& aabbMax,
-        MaterialProperties baseMaterial,
-        const glm::vec3& origin = glm::vec3(0.0f),
-        const glm::vec3& rotation = glm::vec3(0.0f),
-        float axisLength = 10.0f,
-        float axisThickness = 0.00625f,
-        const glm::vec4& xAxisColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f),
-        const glm::vec4& yAxisColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f),
-        const glm::vec4& zAxisColor = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
-
-    void RefreshDrawModule(MaterialType type, const ShaderLibrary::VertexBinding& vertex, const ShaderLibrary::FragmentBinding& frag) ;
-    void InitDrawModules(bool DebugOn);
     void FrameInit(const CommandBuffer& cmdBuffer, vk::Rect2D renderArea) const;
+    void BindAccumulationImage() const;
 
     BindingManager _bindingManager;
     vk::raii::Sampler _samplerLinear;
     vk::raii::Sampler _samplerNearest;
     ShaderLibrary _shaderLibrary;
-    std::array<std::unique_ptr<Registry>, 2> _registries;
-    enum class RegistryType
-    {
-        Mesh = 0,
-        Material = 1
-    };
 
     // Ressources
-    // Pipeline
-    GraphicsImage _msaaColorTarget;
-    GraphicsImage _msaaDepthTarget;
-    BindingManager::BindlessTexture _finalColorTarget;
-    BindingManager::BindlessTexture _finalDepthTarget;
+    static constexpr vk::Format AccumulationFormat = vk::Format::eR32G32B32A32Sfloat;
+    GraphicsImage _accumulationImage;
 
     GraphicsBuffer _cameraDataBuffer;
     Camera _camera;
 
-    // Modules
+    // Modules (path tracing passes will be added here)
     std::vector<std::unique_ptr<Module>> _modules;
-
-    CullingModule* _cullingModule;
-    std::array<DrawModule*, MaterialType::Count> _drawModules;
-    SkyboxModule* _skyboxModule;
-    HiZGenerateModule* _hizGenerateModule;
-
     FullscreenDrawDebug _drawTextureDebug;
 
-    // debug
-    bool _wireframe = false;
-
-    enum DebugMode
-    {
-        DB_None,
-        DB_VertexNormal,
-        DB_Normal,
-        DB_Count
-    };
-    DebugMode _debug = DebugMode::DB_None;
-    const char* DebugModeNames[DebugMode::DB_Count] =
-    {
-        "None",
-        "VertexNormal",
-        "Normal"
-    };
-
-    enum ImageVizualizationMode
-    {
-        IMV_None,
-        IMV_BackBuffer,
-        IMV_DepthBuffer,
-        IMV_Count
-    };
-    ImageVizualizationMode _imageVizualizationMode = ImageVizualizationMode::IMV_None;
-    const char* ImageVizualizationModeNames[ImageVizualizationMode::IMV_Count] =
-    {
-        "None",
-        "BackBuffer",
-        "DepthBuffer"
-    };
+    // Accumulation state
+    uint32_t _frameIndex = 0;
+    uint32_t _accumulatedCount = 0;
+    vk::ClearColorValue _clearColor = vk::ClearColorValue(0.0f, 0.0f, 0.0f, 1.0f);
 };

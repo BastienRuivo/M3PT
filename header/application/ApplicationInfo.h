@@ -60,6 +60,8 @@ class ApplicationInfo
     static inline uint32_t GetTransferQueueId() { return ApplicationInfo::Get()._queueFamilyIds.Transfer.value(); }
     static inline const vk::PhysicalDeviceProperties& GetProperties() { return ApplicationInfo::Get()._properties; }
     static inline vk::SampleCountFlagBits GetMsaaSample()    { return ApplicationInfo::Get()._msaaSample; }
+    // True when VK_KHR_acceleration_structure + VK_KHR_ray_query are enabled on the device
+    static inline bool SupportsRayQuery() { return ApplicationInfo::Get()._rayQuerySupported; }
 
     static uint32_t FindMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties);
     static inline uint32_t CurrentFrame() { return (ApplicationInfo::Get()._currentFrame) % Constant::MaxFrameInFlight; }
@@ -93,6 +95,7 @@ class ApplicationInfo
     QueueFamilyIds _queueFamilyIds;
     vk::PhysicalDeviceProperties _properties;
     vk::SampleCountFlagBits  _msaaSample = vk::SampleCountFlagBits::e1;
+    bool _rayQuerySupported = false;
     uint32_t _currentFrame = 0;
     uint64_t _currentVRAM = 0;
 };

@@ -115,7 +115,7 @@ vk::raii::SurfaceKHR RaiiHelper::MakeSurface(const vk::raii::Instance& instance,
     return vk::raii::SurfaceKHR(instance, rawSurface);
 }
 
-bool RaiiHelper::CheckPhysicalDeviceExtensionSupport(vk::PhysicalDevice device, const std::vector<const char *>& deviceExtensions)
+bool RaiiHelper::CheckPhysicalDeviceExtensionSupport(vk::PhysicalDevice device, std::span<const char* const> deviceExtensions, bool logMissing)
 {
     uint32_t extensionCount = 0;
     vk::Result result = device.enumerateDeviceExtensionProperties(nullptr, &extensionCount, nullptr);
@@ -146,7 +146,7 @@ bool RaiiHelper::CheckPhysicalDeviceExtensionSupport(vk::PhysicalDevice device, 
         }
         if(!foundExtension)
         {
-            if(DebugLayer::Enabled)
+            if(DebugLayer::Enabled && logMissing)
             {
                 DebugLayer::Log(DebugLayer::LogType::ERROR, (std::string("Extension not supported : ") + std::string(extension)).c_str());
             }
@@ -194,9 +194,16 @@ int RaiiHelper::ScorePhysicalDeviceSuitability(vk::PhysicalDevice device, vk::Su
     if(!QueueFamilyIds::AreAllQueueAvailable(familyIds)
         || !areAllRequiredExtensionsSupported
         || !swapChainDetails.CheckSwapChainSupportAdequate()
-        || !deviceFeatures.samplerAnisotropy)
+        || !deviceFeatures.samplerAnisotropy
+        || !RaiiHelper::SupportsRequiredFeatures(device))
     {
         return 0;
+    }
+
+    // Hardware ray tracing is optional but nice to have
+    if(RaiiHelper::SupportsRayQuery(device))
+    {
+        score += 100;
     }
 
     // Else we try to find the best available GPU for our criteria
@@ -248,7 +255,41 @@ vk::raii::PhysicalDevice RaiiHelper::MakePhysicalDevice(const vk::raii::Instance
     return vk::raii::PhysicalDevice(instance, selected);
 }
 
-vk::raii::Device RaiiHelper::MakeDevice(const vk::raii::PhysicalDevice& physicalDevice, vk::SurfaceKHR windowSurface, const std::vector<const char*>& deviceExtensions)
+// Everything the renderer relies on. Checked on the physical device before selecting it.
+bool RaiiHelper::SupportsRequiredFeatures(vk::PhysicalDevice device)
+{
+    if(device.getProperties().apiVersion < vk::ApiVersion13)
+    {
+        return false;
+    }
+
+    auto chain = device.getFeatures2<vk::PhysicalDeviceFeatures2,
+        vk::PhysicalDeviceVulkan11Features,
+        vk::PhysicalDeviceVulkan12Features,
+        vk::PhysicalDeviceVulkan13Features>();
+
+    const auto& f10 = chain.get<vk::PhysicalDeviceFeatures2>().features;
+    const auto& f11 = chain.get<vk::PhysicalDeviceVulkan11Features>();
+    const auto& f12 = chain.get<vk::PhysicalDeviceVulkan12Features>();
+    const auto& f13 = chain.get<vk::PhysicalDeviceVulkan13Features>();
+
+    return f10.shaderInt64 && f10.samplerAnisotropy
+        && f11.shaderDrawParameters
+        && f12.bufferDeviceAddress && f12.scalarBlockLayout && f12.timelineSemaphore
+        && f12.descriptorIndexing && f12.runtimeDescriptorArray && f12.descriptorBindingPartiallyBound
+        && f12.descriptorBindingVariableDescriptorCount
+        && f12.shaderSampledImageArrayNonUniformIndexing && f12.shaderStorageImageArrayNonUniformIndexing
+        && f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingStorageImageUpdateAfterBind
+        && f12.descriptorBindingStorageBufferUpdateAfterBind
+        && f13.dynamicRendering && f13.synchronization2 && f13.maintenance4;
+}
+
+bool RaiiHelper::SupportsRayQuery(vk::PhysicalDevice device)
+{
+    return CheckPhysicalDeviceExtensionSupport(device, RayTracingExtensions, false);
+}
+
+vk::raii::Device RaiiHelper::MakeDevice(const vk::raii::PhysicalDevice& physicalDevice, vk::SurfaceKHR windowSurface, const std::vector<const char*>& requiredExtensions)
 {
     // Computed locally rather than read from ApplicationInfo: at this point in construction nothing
     // has populated ApplicationInfo's queue family ids yet, so Surface is taken as a parameter instead.
@@ -271,11 +312,59 @@ vk::raii::Device RaiiHelper::MakeDevice(const vk::raii::PhysicalDevice& physical
             .setPQueuePriorities(&queuePriority));
     }
 
-    vk::PhysicalDeviceSynchronization2Features sync2Features = vk::PhysicalDeviceSynchronization2Features()
-        .setSynchronization2(vk::True);
+    // One struct per core version instead of one per promoted extension: VulkanXXFeatures can't be
+    // chained together with the individual structs they absorb (e.g. DescriptorIndexingFeatures).
+    vk::StructureChain<
+        vk::DeviceCreateInfo,
+        vk::PhysicalDeviceFeatures2,
+        vk::PhysicalDeviceVulkan11Features,
+        vk::PhysicalDeviceVulkan12Features,
+        vk::PhysicalDeviceVulkan13Features,
+        vk::PhysicalDeviceShaderObjectFeaturesEXT,
+        vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT,
+        vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
+        vk::PhysicalDeviceRayQueryFeaturesKHR> chain;
 
-    vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT extendedDynamicState3Features = vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT{}
-        .setPNext(&sync2Features)
+    chain.get<vk::PhysicalDeviceFeatures2>().features = vk::PhysicalDeviceFeatures{}
+        .setSampleRateShading(vk::True)
+        .setMultiDrawIndirect(vk::True)
+        .setDrawIndirectFirstInstance(vk::True)
+        .setFillModeNonSolid(vk::True)
+        .setSamplerAnisotropy(vk::True)
+        .setShaderInt64(vk::True);   // needed to manipulate buffer device addresses in shaders
+
+    chain.get<vk::PhysicalDeviceVulkan11Features>()
+        .setShaderDrawParameters(vk::True);
+
+    chain.get<vk::PhysicalDeviceVulkan12Features>()
+        // Buffer device address: GPU pointers to buffers (GL_EXT_buffer_reference), the backbone
+        // of a bindless path tracer (vertices, indices, BVH nodes, materials... without descriptors)
+        .setBufferDeviceAddress(vk::True)
+        // C-like layout for buffers (no vec3 padding madness) - lets C++ structs be shared as-is
+        .setScalarBlockLayout(vk::True)
+        // GPU/CPU sync with a single monotonically increasing counter
+        .setTimelineSemaphore(vk::True)
+        // Bindless (descriptor indexing)
+        .setDescriptorIndexing(vk::True)
+        .setShaderSampledImageArrayNonUniformIndexing(vk::True) // different invocations in the same wave can access different textures
+        .setShaderStorageImageArrayNonUniformIndexing(vk::True)
+        .setShaderStorageBufferArrayNonUniformIndexing(vk::True)
+        .setDescriptorBindingSampledImageUpdateAfterBind(vk::True) // descriptor can be updated while bound
+        .setDescriptorBindingStorageBufferUpdateAfterBind(vk::True)
+        .setDescriptorBindingStorageImageUpdateAfterBind(vk::True)
+        .setDescriptorBindingPartiallyBound(vk::True) // slot can be empty
+        .setDescriptorBindingVariableDescriptorCount(vk::True) // actual count set at allocation
+        .setRuntimeDescriptorArray(vk::True); // unsized array in shaders
+
+    chain.get<vk::PhysicalDeviceVulkan13Features>()
+        .setDynamicRendering(vk::True)
+        .setSynchronization2(vk::True)
+        .setMaintenance4(vk::True);
+
+    chain.get<vk::PhysicalDeviceShaderObjectFeaturesEXT>()
+        .setShaderObject(vk::True);
+
+    chain.get<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>()
         .setExtendedDynamicState3RasterizationSamples(vk::True)
         .setExtendedDynamicState3ColorBlendEnable(vk::True)
         .setExtendedDynamicState3ColorBlendEquation(vk::True)
@@ -286,53 +375,26 @@ vk::raii::Device RaiiHelper::MakeDevice(const vk::raii::PhysicalDevice& physical
         .setExtendedDynamicState3LogicOpEnable(vk::True)
         .setExtendedDynamicState3AlphaToOneEnable(vk::True);
 
-    vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT extendedDynamicState2Features = vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT{}
-        .setPNext(&extendedDynamicState3Features)
-        .setExtendedDynamicState2(vk::True);
+    // Hardware ray tracing (ray queries from compute shaders) when available
+    std::vector<const char*> extensions = requiredExtensions;
+    if(SupportsRayQuery(*physicalDevice))
+    {
+        extensions.insert(extensions.end(), RayTracingExtensions.begin(), RayTracingExtensions.end());
+        chain.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().setAccelerationStructure(vk::True);
+        chain.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().setRayQuery(vk::True);
+    }
+    else
+    {
+        chain.unlink<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
+        chain.unlink<vk::PhysicalDeviceRayQueryFeaturesKHR>();
+    }
 
-    vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicStateFeatures = vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT{}
-        .setPNext(&extendedDynamicState2Features)
-        .setExtendedDynamicState(vk::True);
-
-    vk::PhysicalDeviceShaderObjectFeaturesEXT shaderObjectFeatures = vk::PhysicalDeviceShaderObjectFeaturesEXT{}
-        .setPNext(&extendedDynamicStateFeatures)
-        .setShaderObject(vk::True);
-
-    vk::PhysicalDeviceVulkan11Features vulkan11Features = vk::PhysicalDeviceVulkan11Features{}
-        .setPNext(&shaderObjectFeatures)
-        .setShaderDrawParameters(vk::True);
-
-    // enable bindless support
-    vk::PhysicalDeviceDescriptorIndexingFeatures descriptorIndexingFeatures = vk::PhysicalDeviceDescriptorIndexingFeatures{}
-        .setPNext(&vulkan11Features)
-        .setShaderSampledImageArrayNonUniformIndexing(vk::True) // different instance in the same wave can access different textures
-        .setShaderStorageImageArrayNonUniformIndexing(vk::True)
-        .setShaderStorageBufferArrayNonUniformIndexing(vk::True)
-        .setDescriptorBindingSampledImageUpdateAfterBind(vk::True) // descriptor can be updated while bound
-        .setDescriptorBindingStorageBufferUpdateAfterBind(vk::True)
-        .setDescriptorBindingStorageImageUpdateAfterBind(vk::True)
-        .setDescriptorBindingPartiallyBound(vk::True) // slot can be empty
-        .setDescriptorBindingVariableDescriptorCount(vk::True) // actual count set at all location
-        .setRuntimeDescriptorArray(vk::True); // unsized array in shaders
-
-    vk::PhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures = vk::PhysicalDeviceDynamicRenderingFeatures{}
-        .setPNext(&descriptorIndexingFeatures)
-       .setDynamicRendering(vk::True);
-
-    vk::PhysicalDeviceFeatures deviceFeatures = vk::PhysicalDeviceFeatures{}
-        .setSampleRateShading(VK_TRUE)
-        .setMultiDrawIndirect(VK_TRUE)
-        .setDrawIndirectFirstInstance(VK_TRUE)
-        .setFillModeNonSolid(VK_TRUE)
-        .setSamplerAnisotropy(VK_TRUE);
-
-    vk::DeviceCreateInfo deviceCreateInfo = vk::DeviceCreateInfo{}
-        .setPNext(&dynamicRenderingFeatures)
+    // pEnabledFeatures must stay null when PhysicalDeviceFeatures2 is chained
+    chain.get<vk::DeviceCreateInfo>()
         .setQueueCreateInfos(queueCreateInfos)
-        .setPEnabledExtensionNames(deviceExtensions)
-        .setPEnabledFeatures(&deviceFeatures);
+        .setPEnabledExtensionNames(extensions);
 
-    vk::raii::Device device(physicalDevice, deviceCreateInfo);
+    vk::raii::Device device(physicalDevice, chain.get<vk::DeviceCreateInfo>());
     VkExtManager::InitDevice(device);
     return device;
 }

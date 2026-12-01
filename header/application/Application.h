@@ -1,9 +1,7 @@
 #pragma once
 
-#include "Material.h"
 #include "application/Pipeline.h"
 #include "application/UserInterface.h"
-#include "modules/DrawModule.h"
 #include "rendering/CommandBuffer.h"
 #include "rendering/MultiFrame.h"
 #include "allocation/RaiiHelper.h"
@@ -83,16 +81,15 @@ class Application
 
     void RefreshSwapChain();
     void DrawFrame();
-    std::array<DrawModule, MaterialType::Count> InitDrawModule(bool DebugOn);
     static std::vector<vk::raii::Semaphore> MakeRenderFinishedSemaphores(uint32_t count);
 
     // Utils
+    // Required device extensions. Everything promoted to core 1.3 (dynamic rendering, sync2,
+    // extended dynamic state 1/2...) is enabled through the VulkanXXFeatures structs instead.
+    // Ray tracing extensions are optional and appended in RaiiHelper::MakeDevice when supported.
     static inline const std::vector<const char*> _deviceExtensions = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME,
         VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
-        VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME,
-        VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME,
         VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
     };
 

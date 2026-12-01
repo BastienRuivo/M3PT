@@ -147,6 +147,17 @@ class CommandBuffer
         _internal.copyImage2(copyInfo);
     }
 
+    inline void ClearColorImage(const ImageReference& image, vk::ImageLayout layout, const vk::ClearColorValue& color) const
+    {
+        vk::ImageSubresourceRange range = vk::ImageSubresourceRange{}
+            .setAspectMask(vk::ImageAspectFlagBits::eColor)
+            .setBaseMipLevel(0)
+            .setLevelCount(image.MipCount)
+            .setBaseArrayLayer(0)
+            .setLayerCount(image.ArrayLayerCount);
+        _internal.clearColorImage(image.Image, layout, color, range);
+    }
+
     inline void CopyBufferToImage(vk::Buffer buffer, vk::Image image, vk::ImageLayout layout, std::span<const vk::BufferImageCopy> regions) const
     {
         _internal.copyBufferToImage(buffer, image, layout, regions);

@@ -75,6 +75,7 @@ struct BufferInternal
     DeviceMemory MemoryInternal = {};
     void* DataPtr = nullptr; // Currently used for persistent mapping for Uniform buffers, we only map it once to avoid the cost of mapping it each time
     uint32_t GpuIndex = UINT32_MAX; // only filled if uniform or storage
+    vk::DeviceAddress DeviceAddress = 0; // GPU pointer to the buffer, usable in shaders with GL_EXT_buffer_reference
 };
 
 class GraphicsBuffer : public MultiFrameRessource<BufferInternal>
@@ -116,6 +117,7 @@ class GraphicsBuffer : public MultiFrameRessource<BufferInternal>
     inline vk::DeviceSize GetCount() const { return _count; }
     inline vk::DeviceSize GetStride() const { return _stride; }
     inline uint32_t GetGPUIndex() const { return Current().GpuIndex; }
+    inline vk::DeviceAddress GetDeviceAddress() const { return Current().DeviceAddress; }
     inline void* GetDataPtr() const
     {
         if(_usage != RessourceUsage::PerFrame)

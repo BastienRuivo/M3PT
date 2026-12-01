@@ -181,7 +181,12 @@ BufferInternal GraphicsBuffer::CreateBuffer(vk::DeviceSize size, vk::BufferUsage
 
     vk::MemoryRequirements memRequirements = ApplicationInfo::Device().getBufferMemoryRequirements(buffer.Internal);
 
+    // Memory backing a buffer created with eShaderDeviceAddress must be allocated with the matching flag
+    vk::MemoryAllocateFlagsInfo allocateFlags = vk::MemoryAllocateFlagsInfo{}
+        .setFlags(vk::MemoryAllocateFlagBits::eDeviceAddress);
+
     vk::MemoryAllocateInfo allocateInfo = vk::MemoryAllocateInfo{}
+        .setPNext(&allocateFlags)
         .setAllocationSize(memRequirements.size)
         .setMemoryTypeIndex(ApplicationInfo::FindMemoryType(memRequirements.memoryTypeBits, properties));
 
@@ -202,6 +207,8 @@ BufferInternal GraphicsBuffer::CreateBuffer(vk::DeviceSize size, vk::BufferUsage
         throw std::runtime_error("Can't bind buffer memory");
     }
 
+    buffer.DeviceAddress = ApplicationInfo::Device().getBufferAddress(vk::BufferDeviceAddressInfo{}.setBuffer(buffer.Internal));
+
     if(_usage == RessourceUsage::PerFrame)
     {
         if(ApplicationInfo::Device().mapMemory(buffer.MemoryInternal.Memory, 0, memRequirements.size, {}, &buffer.DataPtr) != vk::Result::eSuccess)
@@ -217,7 +224,8 @@ GraphicsBuffer::GraphicsBuffer(BufferType type, RessourceUsage bufferUsage, vk::
 {
     _usage = bufferUsage;
     // mean it's a dst buffer, already in good memory shape but cant be writable directly by cpu
-    vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eTransferDst;
+    // every GPU buffer gets a device address, so shaders can reach it through a 64 bit pointer (GL_EXT_buffer_reference)
+    vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
     if(isSource)
     {

@@ -140,6 +140,12 @@ void FillSrcLayout(vk::ImageMemoryBarrier2& barrier, vk::ImageLayout srcLayout)
             barrier.srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader;
             break;
         }
+        case vk::ImageLayout::eGeneral: // storage image: may have been written by a compute shader or a transfer
+        {
+            barrier.srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite;
+            barrier.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eTransfer;
+            break;
+        }
         case vk::ImageLayout::ePresentSrcKHR:
         {
             barrier.srcAccessMask = vk::AccessFlagBits2::eMemoryRead;
@@ -200,6 +206,13 @@ void FillDstLayout(vk::ImageMemoryBarrier2& barrier, vk::ImageLayout dstlayout)
         {
             barrier.dstAccessMask = vk::AccessFlagBits2::eShaderRead;
             barrier.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+            break;
+        }
+        case vk::ImageLayout::eGeneral: // storage image: next access can be a compute shader or a transfer
+        {
+            barrier.dstAccessMask = vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite
+                | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite;
+            barrier.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eTransfer;
             break;
         }
 

@@ -1,6 +1,7 @@
 #include "application/ApplicationInfo.h"
 #include "application/DebugLayer.h"
 #include "rendering/QueueFamilyIds.h"
+#include "allocation/RaiiHelper.h"
 #include <cstdint>
 #include <vulkan/vulkan.hpp>
 
@@ -60,4 +61,8 @@ ApplicationInfo::Initializer::Initializer(const vk::raii::Instance& instance,
     ApplicationInfo::Get()._properties = physicalDevice.getProperties();
     ApplicationInfo::Get()._queueFamilyIds = QueueFamilyIds::QueryQueueFamilies(physicalDevice, surface);
     ApplicationInfo::Get()._msaaSample = ApplicationInfo::Get().GetMaxUsableSampleCount(Constant::MaxMSAASample);
+    ApplicationInfo::Get()._rayQuerySupported = RaiiHelper::SupportsRayQuery(*physicalDevice);
+
+    DebugLayer::Log(DebugLayer::LogType::INFO, std::string("GPU : ") + ApplicationInfo::Get()._properties.deviceName.data()
+        + (ApplicationInfo::Get()._rayQuerySupported ? " (hardware ray query enabled)" : " (no hardware ray query)"));
 }

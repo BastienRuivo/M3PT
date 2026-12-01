@@ -1,56 +1,45 @@
 #ifndef SHADER_BINDINGS_INCLUDE
 #define SHADER_BINDINGS_INCLUDE
 
+// Shared between C++ and GLSL (GLSL defines GLSL before including this file).
 
 #define GLOBAL_SET 0
 
+// Bindless array of combined image samplers (every BindlessTexture lives here)
 #define BINDING_TEXTURES 0
 
+// Per-frame camera buffers, indexed with GlobalConstants::Cameras
 #define BINDING_CAMERA_BUFFER (BINDING_TEXTURES + 1)
-#define BINDING_MATERIAL_BUFFER (BINDING_CAMERA_BUFFER + 1)
-#define BINDING_INSTANCE_DATA_BUFFER (BINDING_MATERIAL_BUFFER + 1)
 
-// CUlling shader
-#define BINDING_CLEAR_DRAW_INDIRECT_BUFFER (BINDING_INSTANCE_DATA_BUFFER + 1)
-#define BINDING_VISIBLE_INSTANCE_INDIRECTION_BUFFER (BINDING_CLEAR_DRAW_INDIRECT_BUFFER + 1)
-#define BINDING_VISIBLE_DRAW_INDIRECT_BUFFER (BINDING_VISIBLE_INSTANCE_INDIRECTION_BUFFER + 1)
+// Path tracer output: RGBA32F storage image where samples are accumulated
+#define BINDING_ACCUMULATION_IMAGE (BINDING_CAMERA_BUFFER + 1)
 
-// Skybox
-#define BINDING_SKYBOX_TEXTURE (BINDING_VISIBLE_DRAW_INDIRECT_BUFFER + 1)
-
-// HiZ
-#define BINDING_HIZ_TEXTURE  (BINDING_SKYBOX_TEXTURE + 1)
-
-// BufferIndexes only contains index for non static buffers
-// static buffers are bound at their creation
-// but other buffers are stored in an array, and we send the index within the array via push constants
-// so we can retrieve the buffer we want without binding another descriptor
-
-// like here, we have a camera buffer per frame, so we use an array _Cameras[] that link to the camera buffer via index
+// Per-frame / dynamic resources are reached through an index pushed in GlobalConstants:
 // layout(set = GLOBAL_SET, binding = BINDING_CAMERA_BUFFER, std430) readonly buffer CameraDataBuffer
 // {
 //     CameraData data;
 // } _Cameras[];
+//
+// New GPU data (scene geometry, BVH, materials...) should rather be reached through
+// buffer device addresses (GL_EXT_buffer_reference) pushed in the constants:
+// no descriptor to declare, just a 64 bit pointer.
 
 #include "dTypes.h"
 
 struct GlobalConstants
 {
-    dUint DebugIndex;
-    dUint Cameras;
-
-    dUint VisibleInstanceIndirections;
-    dUint VisibleDrawIndirects;
+    dUint Cameras;          // index in _Cameras[] for the current frame
+    dUint FrameIndex;       // monotonically increasing, use it to seed the RNG
+    dUint AccumulatedCount; // number of samples already in the accumulation image
+    dUint pad0;
 
     dUvec2 ScreenSize;
     dVec2 ScreenPixelSize;
-
-    dUint HizIndex;
-    dUint pad0;
-
-    dUvec2 HizSize;
-    dVec2 HizPixelSize;
 };
-#define COMMON_INDEXES_OFFSET 56
+#define COMMON_INDEXES_OFFSET 32
+
+#ifndef GLSL
+static_assert(sizeof(GlobalConstants) == COMMON_INDEXES_OFFSET, "Update COMMON_INDEXES_OFFSET");
+#endif
 
 #endif
